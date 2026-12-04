@@ -1,0 +1,370 @@
+using System;
+using System.Collections.Generic;
+using Godot;
+using RailMaster.Core;
+
+namespace RailMaster.Gameplay;
+
+/// <summary>
+/// 보드 화면: 타일 그리기, 클릭 회전, 출발 시 기차 이동.
+/// 그래픽은 프로토타입용 도형 (아트 들어오면 스프라이트로 교체).
+/// </summary>
+public partial class BoardView : Node2D
+{
+    public enum State { Editing, Running, Arrived, Derailed }
+
+    public const float CellSize = 110f;
+    private const float Half = CellSize / 2f;
+    private const float Gauge = 11f;          // 레일 간격의 절반
+    private const float RotateSpeed = 14f;    // 회전 애니메이션 (rad/s)
+    private const float TrainSpeed = 300f;    // px/s
+
+    private static readonly Color TileColor = new(0.23f, 0.26f, 0.30f);
+    private static readonly Color TileHover = new(0.30f, 0.34f, 0.40f);
+    private static readonly Color RailColor = new(0.80f, 0.82f, 0.86f);
+    private static readonly Color SleeperColor = new(0.50f, 0.36f, 0.24f);
+    private static readonly Color StartColor = new(0.25f, 0.65f, 0.38f);
+    private static readonly Color GoalColor = new(0.85f, 0.55f, 0.20f);
+
+    public event Action<State>? StateChanged;
+    public State Current { get; private set; } = State.Editing;
+
+    private Board _board = null!;
+    private float[,] _angle = null!;
+    private float[,] _targetAngle = null!;
+    private Cell? _hover;
+
+    private TrainView _train = null!;
+    private PathResult? _result;
+    private readonly List<Vector2> _route = new();
+    private int _routeSeg;
+    private float _routeDist;
+
+    public Vector2 BoardPixelSize => new(_board.Width * CellSize, _board.Height * CellSize);
+
+    public override void _Ready()
+    {
+        _train = new TrainView();
+        AddChild(_train);
+        LoadBoard(PrototypeStage.Create());
+    }
+
+    public void LoadBoard(Board board)
+    {
+        _board = board;
+        _angle = new float[board.Width, board.Height];
+        _targetAngle = new float[board.Width, board.Height];
+        for (int x = 0; x < board.Width; x++)
+        for (int y = 0; y < board.Height; y++)
+            _angle[x, y] = _targetAngle[x, y] = board[x, y].Rotation * Mathf.Pi / 2f;
+
+        ResetTrain();
+        SetState(State.Editing);
+        QueueRedraw();
+    }
+
+    /// <summary>'출발' 버튼.</summary>
+    public void Depart()
+    {
+        if (Current != State.Editing)
+            return;
+
+        // 회전 애니메이션 중이면 즉시 끝낸다.
+        for (int x = 0; x < _board.Width; x++)
+        for (int y = 0; y < _board.Height; y++)
+            _angle[x, y] = _targetAngle[x, y];
+        QueueRedraw();
+
+        _result = PathValidator.Trace(_board);
+        BuildRoute(_result);
+        _routeSeg = 0;
+        _routeDist = 0;
+        SetState(State.Running);
+    }
+
+    // ───────────────────────── 입력 ─────────────────────────
+
+    public override void _UnhandledInput(InputEvent e)
+    {
+        if (e is InputEventMouseMotion)
+        {
+            var cell = CellAtMouse();
+            if (cell != _hover)
+            {
+                _hover = cell;
+                QueueRedraw();
+            }
+            return;
+        }
+
+        if (e is not InputEventMouseButton { Pressed: true } mb)
+            return;
+        if (mb.ButtonIndex is not (MouseButton.Left or MouseButton.Right))
+            return;
+        if (Current == State.Running)
+            return;
+        if (CellAtMouse() is not { } c)
+            return;
+
+        // 결과 화면에서 타일을 건드리면 다시 배치 모드로.
+        if (Current != State.Editing)
+        {
+            ResetTrain();
+            SetState(State.Editing);
+        }
+
+        var tile = _board[c];
+        if (mb.ButtonIndex == MouseButton.Left)
+        {
+            tile.RotateCW();
+            _targetAngle[c.X, c.Y] += Mathf.Pi / 2f;
+        }
+        else
+        {
+            tile.RotateCCW();
+            _targetAngle[c.X, c.Y] -= Mathf.Pi / 2f;
+        }
+
+        GetViewport().SetInputAsHandled();
+        QueueRedraw();
+    }
+
+    private Cell? CellAtMouse()
+    {
+        var p = GetLocalMousePosition();
+        var c = new Cell(Mathf.FloorToInt(p.X / CellSize), Mathf.FloorToInt(p.Y / CellSize));
+        return _board.InBounds(c) ? c : null;
+    }
+
+    // ───────────────────────── 매 프레임 ─────────────────────────
+
+    public override void _Process(double delta)
+    {
+        float dt = (float)delta;
+        bool redraw = false;
+        for (int x = 0; x < _board.Width; x++)
+        for (int y = 0; y < _board.Height; y++)
+        {
+            if (_angle[x, y] != _targetAngle[x, y])
+            {
+                _angle[x, y] = Mathf.MoveToward(_angle[x, y], _targetAngle[x, y], RotateSpeed * dt);
+                redraw = true;
+            }
+        }
+        if (redraw)
+            QueueRedraw();
+
+        if (Current == State.Running)
+            AdvanceTrain(dt);
+    }
+
+    private void AdvanceTrain(float dt)
+    {
+        float remaining = TrainSpeed * dt;
+        while (remaining > 0 && _routeSeg < _route.Count - 1)
+        {
+            float segLen = _route[_routeSeg].DistanceTo(_route[_routeSeg + 1]);
+            float left = segLen - _routeDist;
+            if (remaining < left)
+            {
+                _routeDist += remaining;
+                remaining = 0;
+            }
+            else
+            {
+                remaining -= left;
+                _routeSeg++;
+                _routeDist = 0;
+            }
+        }
+
+        if (_routeSeg >= _route.Count - 1)
+        {
+            _train.Position = _route[^1];
+            if (_result!.Success)
+            {
+                SetState(State.Arrived);
+            }
+            else
+            {
+                _train.Derail();
+                SetState(State.Derailed);
+            }
+            return;
+        }
+
+        var a = _route[_routeSeg];
+        var b = _route[_routeSeg + 1];
+        float len = a.DistanceTo(b);
+        _train.Position = a.Lerp(b, len > 0 ? _routeDist / len : 1f);
+        _train.Rotation = (b - a).Angle();
+    }
+
+    private void ResetTrain()
+    {
+        _train.ResetLook();
+        _train.Position = StationPos(_board.Start);
+        _train.Rotation = (CellCenter(_board.Start.Cell) - StationPos(_board.Start)).Angle();
+        _route.Clear();
+        _result = null;
+    }
+
+    private void SetState(State s)
+    {
+        Current = s;
+        StateChanged?.Invoke(s);
+    }
+
+    // ───────────────────────── 경로 → 이동 좌표 ─────────────────────────
+
+    private void BuildRoute(PathResult result)
+    {
+        _route.Clear();
+        _route.Add(StationPos(_board.Start));
+
+        foreach (var step in result.Steps)
+            AppendTileSegment(step.Cell, step.Entry, step.Exit);
+
+        switch (result.Outcome)
+        {
+            case PathOutcome.Arrived:
+                _route.Add(StationPos(_board.Goal));
+                break;
+
+            case PathOutcome.Broken:
+            {
+                // 끊긴 칸 입구까지 가서 안쪽으로 조금 밀려 들어가며 탈선.
+                var fp = result.FailPort!.Value;
+                var entry = CellCenter(fp.Cell) + SideVec(fp.Side);
+                AddPoint(entry);
+                AddPoint(entry - SideVec(fp.Side) * 0.6f);
+                break;
+            }
+
+            case PathOutcome.OffBoard:
+            {
+                var last = result.Steps[^1];
+                AddPoint(CellCenter(last.Cell) + SideVec(last.Exit) * 1.6f);
+                break;
+            }
+        }
+    }
+
+    private void AppendTileSegment(Cell cell, Dir entry, Dir exit)
+    {
+        var c = CellCenter(cell);
+        var a = c + SideVec(entry);
+        var b = c + SideVec(exit);
+        AddPoint(a);
+
+        if (entry == DirUtil.Opposite(exit))
+        {
+            AddPoint(b);
+            return;
+        }
+
+        // 곡선: 두 변이 만나는 모서리를 중심으로 하는 1/4 원호
+        var corner = c + SideVec(entry) + SideVec(exit);
+        float a0 = (a - corner).Angle();
+        float a1 = (b - corner).Angle();
+        float d = Mathf.Wrap(a1 - a0, -Mathf.Pi, Mathf.Pi);
+        const int n = 12;
+        for (int i = 1; i <= n; i++)
+            AddPoint(corner + Vector2.FromAngle(a0 + d * i / n) * Half);
+    }
+
+    private void AddPoint(Vector2 p)
+    {
+        if (_route.Count == 0 || _route[^1].DistanceSquaredTo(p) > 0.01f)
+            _route.Add(p);
+    }
+
+    // ───────────────────────── 좌표 헬퍼 ─────────────────────────
+
+    private static Vector2 CellCenter(Cell c) => new((c.X + 0.5f) * CellSize, (c.Y + 0.5f) * CellSize);
+
+    /// <summary>칸 중심에서 해당 변 중점까지의 벡터.</summary>
+    private static Vector2 SideVec(Dir d) => d switch
+    {
+        Dir.Up => new Vector2(0, -Half),
+        Dir.Right => new Vector2(Half, 0),
+        Dir.Down => new Vector2(0, Half),
+        Dir.Left => new Vector2(-Half, 0),
+        _ => Vector2.Zero,
+    };
+
+    /// <summary>역 위치: 붙어 있는 칸에서 바깥으로 한 칸.</summary>
+    private static Vector2 StationPos(Port p) => CellCenter(p.Cell) + SideVec(p.Side) * 2f;
+
+    // ───────────────────────── 그리기 ─────────────────────────
+
+    public override void _Draw()
+    {
+        DrawStationTrack(_board.Start);
+        DrawStationTrack(_board.Goal);
+
+        for (int x = 0; x < _board.Width; x++)
+        for (int y = 0; y < _board.Height; y++)
+        {
+            var cell = new Cell(x, y);
+            var rect = new Rect2(x * CellSize, y * CellSize, CellSize, CellSize).Grow(-3);
+            DrawRect(rect, cell == _hover && Current != State.Running ? TileHover : TileColor);
+
+            DrawSetTransform(CellCenter(cell), _angle[x, y], Vector2.One);
+            if (_board[cell].Type == TileType.Straight)
+                DrawStraightRail();
+            else
+                DrawCurveRail();
+            DrawSetTransform(Vector2.Zero, 0, Vector2.One);
+        }
+
+        DrawStation(_board.Start, StartColor, "출발");
+        DrawStation(_board.Goal, GoalColor, "도착");
+    }
+
+    /// <summary>기본 방향(위-아래) 직선 레일. 원점 = 칸 중심.</summary>
+    private void DrawStraightRail()
+    {
+        for (int i = 0; i < 5; i++)
+        {
+            float y = -Half + CellSize * (i + 0.5f) / 5f;
+            DrawLine(new Vector2(-Gauge - 7, y), new Vector2(Gauge + 7, y), SleeperColor, 6);
+        }
+        DrawLine(new Vector2(-Gauge, -Half), new Vector2(-Gauge, Half), RailColor, 3);
+        DrawLine(new Vector2(Gauge, -Half), new Vector2(Gauge, Half), RailColor, 3);
+    }
+
+    /// <summary>기본 방향(위-오른쪽) 곡선 레일. 원점 = 칸 중심.</summary>
+    private void DrawCurveRail()
+    {
+        var corner = new Vector2(Half, -Half);
+        const float from = Mathf.Pi / 2f, to = Mathf.Pi;
+        for (int i = 0; i < 4; i++)
+        {
+            var dir = Vector2.FromAngle(from + (to - from) * (i + 0.5f) / 4f);
+            DrawLine(corner + dir * (Half - Gauge - 7), corner + dir * (Half + Gauge + 7), SleeperColor, 6);
+        }
+        DrawArc(corner, Half - Gauge, from, to, 24, RailColor, 3);
+        DrawArc(corner, Half + Gauge, from, to, 24, RailColor, 3);
+    }
+
+    /// <summary>역과 격자 가장자리 사이의 직선 레일.</summary>
+    private void DrawStationTrack(Port p)
+    {
+        var edge = CellCenter(p.Cell) + SideVec(p.Side);
+        var station = StationPos(p);
+        var n = (station - edge).Normalized().Orthogonal() * Gauge;
+        DrawLine(edge + n, station + n, RailColor, 3);
+        DrawLine(edge - n, station - n, RailColor, 3);
+    }
+
+    private void DrawStation(Port p, Color color, string label)
+    {
+        var pos = StationPos(p);
+        var size = new Vector2(CellSize * 0.7f, CellSize * 0.5f);
+        DrawRect(new Rect2(pos - size / 2, size), color);
+        var font = ThemeDB.FallbackFont;
+        // 기차가 역 위에 서 있으니 이름은 역 위쪽에 표시
+        DrawString(font, pos + new Vector2(-size.X / 2, -size.Y / 2 - 10), label, HorizontalAlignment.Center, size.X, 20, color);
+    }
+}

@@ -1,0 +1,14 @@
+# Godot
+.godot/
+*.translation
+
+# .NET
+bin/
+obj/
+*.user
+
+# Editor / OS
+.vs/
+.idea/
+Thumbs.db
+.DS_Store
