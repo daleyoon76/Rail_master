@@ -139,7 +139,7 @@ public partial class Main : Node2D
             BoardView.State.Running => "운행 중...",
             BoardView.State.Arrived => "도착! 클리어",
             BoardView.State.Derailed => "탈선! 실패 (명성 -3 — 아직 미구현)",
-            BoardView.State.OutOfCoal => "석탄 부족! 실패 (명성 감소 — 아직 미구현)",
+            BoardView.State.OutOfCoal => "석탄 부족! 실패 (명성 -3 — 아직 미구현)",
             _ => "",
         };
     }
