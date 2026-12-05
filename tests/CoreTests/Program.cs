@@ -120,8 +120,9 @@ var tests = new List<(string Name, Action Body)>
         var a = StageGenerator.Generate(seed: 42);
         var b = StageGenerator.Generate(seed: 42);
         Check.Equal(a.Solution.Count, b.Solution.Count);
-        for (int x = 0; x < 4; x++)
-        for (int y = 0; y < 4; y++)
+        Check.Equal(5, a.Board.Width); // 기본 크기 5×5
+        for (int x = 0; x < a.Board.Width; x++)
+        for (int y = 0; y < a.Board.Height; y++)
         {
             Check.Equal(a.Board[x, y].Type, b.Board[x, y].Type);
             Check.Equal(a.Board[x, y].Rotation, b.Board[x, y].Rotation);
@@ -138,7 +139,7 @@ var tests = new List<(string Name, Action Body)>
 };
 
 // 생성 통계 (참고용 출력)
-foreach (var size in new[] { 4, 6 })
+foreach (var size in new[] { 4, 5, 6 })
 {
     int n = 2000, trapTotal = 0, offBoard = 0, minLen = int.MaxValue, maxLen = 0, lenTotal = 0;
     var trapCountHist = new int[4];

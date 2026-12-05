@@ -70,20 +70,26 @@ public partial class Main : Node2D
         OnStateChanged(_board.Current);
         OnCoalChanged(_board.CoalLeft);
         UpdateStageInfo();
-        CenterBoard();
 
         // 개발용 실행 인자 (화면 녹화 확인용)
         //   -- --autodepart : 0.3초 뒤 자동 출발
         //   -- --lines      : 선 보기 켜고 시작
         //   -- --seed=N     : 해당 시드로 생성
+        //   -- --size=N     : N×N 격자 (기본 5)
         var args = OS.GetCmdlineUserArgs();
+        int? argSeed = null, argSize = null;
         foreach (var a in args)
         {
             if (a.StartsWith("--seed=") && int.TryParse(a["--seed=".Length..], out int seed))
-            {
-                _board.LoadStage(StageGenerator.Generate(seed: seed));
-                UpdateStageInfo();
-            }
+                argSeed = seed;
+            if (a.StartsWith("--size=") && int.TryParse(a["--size=".Length..], out int size))
+                argSize = size;
+        }
+        if (argSeed is not null || argSize is not null)
+        {
+            var opts = argSize is { } n ? new StageGenOptions { Width = n, Height = n } : null;
+            _board.LoadStage(StageGenerator.Generate(opts, argSeed));
+            UpdateStageInfo();
         }
         //   -- --along=solution / --along=fake0 : 해당 선 방향으로 맞춰놓고 시작 (석탄 부족 확인용)
         foreach (var a in args)
@@ -122,12 +128,6 @@ public partial class Main : Node2D
         var s = _board.Stage;
         var fakes = s.Fakes.Count == 0 ? "없음" : string.Join(", ", s.Fakes.Select(f => $"{f.Count}칸"));
         _stageInfo.Text = $"시드 {s.Seed}  |  정답 {s.Solution.Count}칸  |  가짜 선 {s.Fakes.Count}개 ({fakes})  |  함정 {s.Traps.Count}개";
-    }
-
-    private void CenterBoard()
-    {
-        var viewport = GetViewportRect().Size;
-        _board.Position = (viewport - _board.BoardPixelSize) / 2f + new Vector2(0, 20);
     }
 
     private void OnStateChanged(BoardView.State state)

@@ -13,9 +13,18 @@ public partial class BoardView : Node2D
 {
     public enum State { Editing, Running, Arrived, Derailed, OutOfCoal }
 
-    public const float CellSize = 110f;
-    private const float Half = CellSize / 2f;
-    private const float Gauge = 11f;          // 레일 간격의 절반
+    private const float MaxCellSize = 110f;
+    private const float BaseCellSize = 110f;  // 레일·기차 크기의 기준
+
+    // 화면 배치 (뷰포트 1280×720 기준): 위 버튼줄, 아래 안내 문구를 피해서 격자를 놓을 영역
+    private const float AreaTop = 120f;       // 출발역 이름표 자리 포함
+    private const float AreaBottom = 640f;
+    private const float AreaSideMargin = 40f;
+
+    /// <summary>칸 한 변 크기. 격자 크기에 맞춰 화면에 들어가도록 자동 결정.</summary>
+    public float CellSize { get; private set; } = MaxCellSize;
+    private float Half => CellSize / 2f;
+    private float Gauge => CellSize * 0.1f;   // 레일 간격의 절반
     private const float RotateSpeed = 14f;    // 회전 애니메이션 (rad/s)
     private const float TrainSpeed = 300f;    // px/s
 
@@ -77,6 +86,7 @@ public partial class BoardView : Node2D
         _stage = stage;
         var board = stage.Board;
         _board = board;
+        FitToScreen();
         _angle = new float[board.Width, board.Height];
         _targetAngle = new float[board.Width, board.Height];
         for (int x = 0; x < board.Width; x++)
@@ -330,10 +340,10 @@ public partial class BoardView : Node2D
 
     // ───────────────────────── 좌표 헬퍼 ─────────────────────────
 
-    private static Vector2 CellCenter(Cell c) => new((c.X + 0.5f) * CellSize, (c.Y + 0.5f) * CellSize);
+    private Vector2 CellCenter(Cell c) => new((c.X + 0.5f) * CellSize, (c.Y + 0.5f) * CellSize);
 
     /// <summary>칸 중심에서 해당 변 중점까지의 벡터.</summary>
-    private static Vector2 SideVec(Dir d) => d switch
+    private Vector2 SideVec(Dir d) => d switch
     {
         Dir.Up => new Vector2(0, -Half),
         Dir.Right => new Vector2(Half, 0),
@@ -343,7 +353,23 @@ public partial class BoardView : Node2D
     };
 
     /// <summary>역 위치: 붙어 있는 칸에서 바깥으로 한 칸.</summary>
-    private static Vector2 StationPos(Port p) => CellCenter(p.Cell) + SideVec(p.Side) * 2f;
+    private Vector2 StationPos(Port p) => CellCenter(p.Cell) + SideVec(p.Side) * 2f;
+
+    /// <summary>격자 크기에 맞춰 칸 크기를 정하고 화면 가운데에 놓는다.</summary>
+    private void FitToScreen()
+    {
+        var viewport = GetViewportRect().Size;
+        float areaHeight = AreaBottom - AreaTop;
+        float areaWidth = viewport.X - AreaSideMargin * 2;
+
+        // 가로는 양옆 역 자리(각 1칸)까지 포함
+        CellSize = Mathf.Min(MaxCellSize, Mathf.Min(areaHeight / _board.Height, areaWidth / (_board.Width + 2)));
+        CellSize = Mathf.Floor(CellSize);
+
+        var size = BoardPixelSize;
+        Position = new Vector2((viewport.X - size.X) / 2f, AreaTop + (areaHeight - size.Y) / 2f);
+        _train.Scale = Vector2.One * (CellSize / BaseCellSize);
+    }
 
     // ───────────────────────── 그리기 ─────────────────────────
 

@@ -7,8 +7,9 @@ namespace RailMaster.Core;
 /// <summary>스테이지 생성 설정. 난이도 조절은 여기 값으로.</summary>
 public sealed class StageGenOptions
 {
-    public int Width { get; init; } = 4;
-    public int Height { get; init; } = 4;
+    /// <summary>기본 5×5. 4×4는 구조적으로 가짜 정답 선을 거의 만들 수 없어서 시작 크기를 5×5로 정함.</summary>
+    public int Width { get; init; } = 5;
+    public int Height { get; init; } = 5;
 
     /// <summary>가짜 정답 선 개수 (최소~최대 중 랜덤). 만들 수 없으면 더 적게 나올 수 있음.</summary>
     public int MinFakes { get; init; } = 1;
