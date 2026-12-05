@@ -11,9 +11,15 @@ public sealed class StageGenOptions
     public int Width { get; init; } = 5;
     public int Height { get; init; } = 5;
 
-    /// <summary>가짜 정답 선 개수 (최소~최대 중 랜덤). 만들 수 없으면 더 적게 나올 수 있음.</summary>
-    public int MinFakes { get; init; } = 1;
+    /// <summary>
+    /// 가짜 정답 선 개수 (최소~최대 중 랜덤).
+    /// 최소 개수를 못 채우면 정답 선부터 다시 뽑는다 (MaxAttempts까지). 그래도 안 되면 가장 많이 나온 결과 사용.
+    /// </summary>
+    public int MinFakes { get; init; } = 2;
     public int MaxFakes { get; init; } = 3;
+
+    /// <summary>가짜 선 최소 개수를 채우기 위한 정답 선 재생성 한도.</summary>
+    public int MaxAttempts { get; init; } = 3000;
 
     /// <summary>가짜 선은 정답 선보다 최소 몇 칸 길어야 하는지.</summary>
     public int FakeMinExtraLength { get; init; } = 1;
@@ -30,7 +36,7 @@ public sealed class StageGenOptions
     public double MinWrongRatio { get; init; } = 0.5;
 
     /// <summary>가짜 선 하나를 찾을 때 탐색 한도 (큰 격자에서 무한정 헤매지 않게).</summary>
-    public int FakeSearchBudget { get; init; } = 20000;
+    public int FakeSearchBudget { get; init; } = 5000;
 }
 
 public enum TrapEnd
@@ -100,25 +106,41 @@ public static class StageGenerator
 
         int actualSeed = seed ?? Random.Shared.Next();
         var rng = new Random(actualSeed);
-        var ctx = new Context(o, rng);
+        int fakeTarget = rng.Next(o.MinFakes, o.MaxFakes + 1);
 
-        // 1. 정답 선
-        var solution = BuildSolution(ctx);
-        ctx.Claim(solution);
-        foreach (var s in solution)
-            ctx.IsSolution[s.Cell.X, s.Cell.Y] = true;
-
-        // 2. 가짜 정답 선
-        var fakes = new List<IReadOnlyList<PathStep>>();
-        int fakeCount = rng.Next(o.MinFakes, o.MaxFakes + 1);
-        for (int i = 0; i < fakeCount; i++)
+        // 1~2. 정답 선 + 가짜 정답 선. 가짜 선이 최소 개수에 못 미치면 정답 선부터 다시.
+        Context ctx = null!;
+        List<PathStep> solution = null!;
+        List<IReadOnlyList<PathStep>> fakes = null!;
+        (Context ctx, List<PathStep> sol, List<IReadOnlyList<PathStep>> fakes)? best = null;
+        for (int attempt = 0; attempt < Math.Max(1, o.MaxAttempts); attempt++)
         {
-            var fake = TryBuildFake(ctx, solution.Count + o.FakeMinExtraLength, fakes);
-            if (fake is null)
+            ctx = new Context(o, rng);
+            solution = BuildSolution(ctx);
+            ctx.Claim(solution);
+            foreach (var s in solution)
+                ctx.IsSolution[s.Cell.X, s.Cell.Y] = true;
+
+            fakes = new List<IReadOnlyList<PathStep>>();
+            for (int i = 0; i < fakeTarget; i++)
+            {
+                var fake = TryBuildFake(ctx, solution.Count + o.FakeMinExtraLength, fakes);
+                if (fake is null)
+                    break;
+                ctx.Claim(fake);
+                fakes.Add(fake);
+            }
+
+            if (fakes.Count >= o.MinFakes)
+            {
+                best = null;
                 break;
-            ctx.Claim(fake);
-            fakes.Add(fake);
+            }
+            if (best is null || fakes.Count > best.Value.fakes.Count)
+                best = (ctx, solution, fakes);
         }
+        if (best is { } b) // 한도 안에 못 채움 → 가장 많이 나온 결과
+            (ctx, solution, fakes) = (b.ctx, b.sol, b.fakes);
 
         // 3. 함정 선
         var traps = new List<TrapLine>();

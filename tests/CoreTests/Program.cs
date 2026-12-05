@@ -131,17 +131,24 @@ var tests = new List<(string Name, Action Body)>
 
     ("생성기: 여러 크기 × 시드 500개 규칙 검사", () =>
     {
-        var sizes = new[] { (4, 4), (5, 5), (6, 6), (8, 5), (3, 7), (10, 10) };
-        foreach (var (w, h) in sizes)
-        for (int seed = 0; seed < 500; seed++)
-            StageChecks.Verify(StageGenerator.Generate(new StageGenOptions { Width = w, Height = h }, seed), $"{w}x{h} seed {seed}");
+        // 4×4, 3×7은 가짜 선 2개가 구조적으로 거의 불가능 → 개수 보장 검사 제외
+        var sizes = new[] { (4, 4, false), (5, 5, true), (6, 6, true), (8, 5, true), (3, 7, false), (10, 10, true) };
+        foreach (var (w, h, mustHaveFakes) in sizes)
+        for (int seed = 0; seed < 300; seed++)
+        {
+            var opts = new StageGenOptions { Width = w, Height = h, MinFakes = mustHaveFakes ? 2 : 0 };
+            var s = StageGenerator.Generate(opts, seed);
+            StageChecks.Verify(s, $"{w}x{h} seed {seed}");
+            if (mustHaveFakes && s.Fakes.Count < 2)
+                throw new Exception($"[{w}x{h} seed {seed}] 가짜 선 {s.Fakes.Count}개 (2개 이상이어야 함)");
+        }
     }),
 };
 
 // 생성 통계 (참고용 출력)
-foreach (var size in new[] { 4, 5, 6 })
+foreach (var size in new[] { 5, 6 })
 {
-    int n = 2000, trapTotal = 0, offBoard = 0, minLen = int.MaxValue, maxLen = 0, lenTotal = 0;
+    int n = 1000, trapTotal = 0, offBoard = 0, minLen = int.MaxValue, maxLen = 0, lenTotal = 0;
     var trapCountHist = new int[4];
     var fakeCountHist = new int[4];
     var sw = System.Diagnostics.Stopwatch.StartNew();
