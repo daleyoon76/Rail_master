@@ -1,3 +1,4 @@
+using System.Linq;
 using Godot;
 using RailMaster.Core;
 using RailMaster.Gameplay;
@@ -43,6 +44,11 @@ public partial class Main : Node2D
         lines.Toggled += on => _board.ShowLines = on;
         bar.AddChild(lines);
 
+        _coal = new Label { VerticalAlignment = VerticalAlignment.Center, CustomMinimumSize = new Vector2(120, 44) };
+        _coal.AddThemeFontSizeOverride("font_size", 22);
+        _coal.AddThemeColorOverride("font_color", new Color(0.95f, 0.75f, 0.45f));
+        bar.AddChild(_coal);
+
         _status = new Label { VerticalAlignment = VerticalAlignment.Center, CustomMinimumSize = new Vector2(0, 44) };
         _status.AddThemeFontSizeOverride("font_size", 22);
         bar.AddChild(_status);
@@ -60,7 +66,9 @@ public partial class Main : Node2D
         ui.AddChild(_stageInfo);
 
         _board.StateChanged += OnStateChanged;
+        _board.CoalChanged += OnCoalChanged;
         OnStateChanged(_board.Current);
+        OnCoalChanged(_board.CoalLeft);
         UpdateStageInfo();
         CenterBoard();
 
@@ -77,6 +85,27 @@ public partial class Main : Node2D
                 UpdateStageInfo();
             }
         }
+        //   -- --along=solution / --along=fake0 : 해당 선 방향으로 맞춰놓고 시작 (석탄 부족 확인용)
+        foreach (var a in args)
+        {
+            if (!a.StartsWith("--along="))
+                continue;
+            var s = _board.Stage;
+            var which = a["--along=".Length..];
+            var line = which == "solution" ? s.Solution
+                : which.StartsWith("fake") && int.TryParse(which[4..], out int fi) && fi < s.Fakes.Count ? s.Fakes[fi]
+                : null;
+            if (line is null)
+                continue;
+            _board.LoadStage(new GeneratedStage
+            {
+                Board = s.CreateBoardAlong(line),
+                Seed = s.Seed,
+                Solution = s.Solution,
+                Fakes = s.Fakes,
+                Traps = s.Traps,
+            });
+        }
         if (System.Array.IndexOf(args, "--lines") >= 0)
             lines.ButtonPressed = true;
         if (System.Array.IndexOf(args, "--autodepart") >= 0)
@@ -84,11 +113,15 @@ public partial class Main : Node2D
     }
 
     private Label _stageInfo = null!;
+    private Label _coal = null!;
+
+    private void OnCoalChanged(int left) => _coal.Text = $"석탄 {left}";
 
     private void UpdateStageInfo()
     {
         var s = _board.Stage;
-        _stageInfo.Text = $"시드 {s.Seed}  |  정답 {s.Solution.Count}칸  |  함정 {s.Traps.Count}개";
+        var fakes = s.Fakes.Count == 0 ? "없음" : string.Join(", ", s.Fakes.Select(f => $"{f.Count}칸"));
+        _stageInfo.Text = $"시드 {s.Seed}  |  정답 {s.Solution.Count}칸  |  가짜 선 {s.Fakes.Count}개 ({fakes})  |  함정 {s.Traps.Count}개";
     }
 
     private void CenterBoard()
@@ -106,6 +139,7 @@ public partial class Main : Node2D
             BoardView.State.Running => "운행 중...",
             BoardView.State.Arrived => "도착! 클리어",
             BoardView.State.Derailed => "탈선! 실패 (명성 -3 — 아직 미구현)",
+            BoardView.State.OutOfCoal => "석탄 부족! 실패 (명성 감소 — 아직 미구현)",
             _ => "",
         };
     }

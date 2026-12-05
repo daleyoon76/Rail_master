@@ -80,6 +80,31 @@ var tests = new List<(string Name, Action Body)>
         Check.Equal(false, result.Success);
     }),
 
+    ("석탄: 정답 길이만큼 있으면 도착", () =>
+    {
+        var b = Solved(coal: 7);
+        Check.Equal(PathOutcome.Arrived, PathValidator.Trace(b).Outcome);
+    }),
+
+    ("석탄: 남아도 도착", () =>
+    {
+        Check.Equal(PathOutcome.Arrived, PathValidator.Trace(Solved(coal: 20)).Outcome);
+    }),
+
+    ("석탄: 1 부족하면 마지막 칸 직전에 정지", () =>
+    {
+        var r = PathValidator.Trace(Solved(coal: 6));
+        Check.Equal(PathOutcome.OutOfCoal, r.Outcome);
+        Check.Equal(6, r.Steps.Count);
+    }),
+
+    ("석탄: 끊긴 곳이 먼저면 탈선이 우선", () =>
+    {
+        var b = Solved(coal: 6);
+        b[1, 1].RotateCW();
+        Check.Equal(PathOutcome.Broken, PathValidator.Trace(b).Outcome);
+    }),
+
     ("교환: 인접 칸만 허용", () =>
     {
         var b = Solved();
@@ -113,21 +138,25 @@ var tests = new List<(string Name, Action Body)>
 };
 
 // 생성 통계 (참고용 출력)
+foreach (var size in new[] { 4, 6 })
 {
     int n = 2000, trapTotal = 0, offBoard = 0, minLen = int.MaxValue, maxLen = 0, lenTotal = 0;
     var trapCountHist = new int[4];
+    var fakeCountHist = new int[4];
+    var sw = System.Diagnostics.Stopwatch.StartNew();
     for (int seed = 0; seed < n; seed++)
     {
-        var s = StageGenerator.Generate(seed: seed);
+        var s = StageGenerator.Generate(new StageGenOptions { Width = size, Height = size }, seed);
         trapTotal += s.Traps.Count;
         trapCountHist[s.Traps.Count]++;
+        fakeCountHist[s.Fakes.Count]++;
         offBoard += s.Traps.Count(t => t.End == TrapEnd.OffBoard);
         minLen = Math.Min(minLen, s.Solution.Count);
         maxLen = Math.Max(maxLen, s.Solution.Count);
         lenTotal += s.Solution.Count;
     }
-    Console.WriteLine($"[4x4 통계, {n}개] 정답 길이 {minLen}~{maxLen} (평균 {lenTotal / (double)n:F1}) | " +
-                      $"함정 0/1/2/3개: {string.Join("/", trapCountHist)} | 함정 끝 OffBoard {offBoard} / Broken {trapTotal - offBoard}");
+    Console.WriteLine($"[{size}x{size} 통계, {n}개, 개당 {sw.Elapsed.TotalMilliseconds / n:F2}ms] 정답 길이 {minLen}~{maxLen} (평균 {lenTotal / (double)n:F1})\n" +
+                      $"    가짜 0/1/2/3개: {string.Join("/", fakeCountHist)} | 함정 0/1/2/3개: {string.Join("/", trapCountHist)} | 함정 끝 OffBoard {offBoard} / Broken {trapTotal - offBoard}");
 }
 
 int failed = 0;
@@ -148,8 +177,8 @@ foreach (var (name, body) in tests)
 Console.WriteLine($"\n{tests.Count - failed}/{tests.Count} 통과");
 return failed == 0 ? 0 : 1;
 
-// 정답 상태의 4×4 보드 (나머지 칸은 직선 상-하로 채움)
-static Board Solved()
+// 정답 상태의 4×4 보드 (나머지 칸은 직선 상-하로 채움). 정답 길이 7칸.
+static Board Solved(int? coal = null)
 {
     var t = new Tile[4, 4];
     t[0, 0] = new Tile(TileType.Straight, 1); // 좌-우
@@ -162,11 +191,20 @@ static Board Solved()
     for (int x = 0; x < 4; x++)
     for (int y = 0; y < 4; y++)
         t[x, y] ??= new Tile(TileType.Straight);
-    return Board.WithStandardPorts(t);
+    return Board.WithStandardPorts(t, coal);
 }
 
 static class StageChecks
 {
+    static Tile[,] TilesOf(Board b)
+    {
+        var t = new Tile[b.Width, b.Height];
+        for (int x = 0; x < b.Width; x++)
+        for (int y = 0; y < b.Height; y++)
+            t[x, y] = new Tile(b[x, y].Type, b[x, y].Rotation);
+        return t;
+    }
+
     /// <summary>생성된 스테이지가 알고리즘 규칙을 지키는지 검사.</summary>
     public static void Verify(GeneratedStage s, string label)
     {
@@ -185,9 +223,34 @@ static class StageChecks
             if (b[sol[i].Cell].Type != Tile.TypeFor(sol[i].Entry, sol[i].Exit)) Fail("정답 칸 타일 종류 불일치");
         }
 
-        // 정답 방향으로 맞추면 도착해야 함
+        // 석탄 = 정답 길이, 정답 방향으로 맞추면 도착
+        if (b.Coal != sol.Count) Fail($"석탄 {b.Coal} != 정답 길이 {sol.Count}");
         var solved = PathValidator.Trace(s.CreateSolvedBoard());
         if (!solved.Success) Fail("정답 배치로 도착 못함");
+
+        // 가짜 선: 출발~도착 연속, 정답보다 김, 그 방향으로 맞추면 석탄 부족, 서로 다름
+        if (s.Fakes.Count > 3) Fail("가짜 선 3개 초과");
+        for (int f = 0; f < s.Fakes.Count; f++)
+        {
+            var fake = s.Fakes[f];
+            if (fake.Count <= sol.Count) Fail($"가짜 선({fake.Count})이 정답({sol.Count})보다 안 김");
+            if (fake[0].Cell != sol[0].Cell || fake[0].Entry != Dir.Left) Fail("가짜 선 시작이 출발지가 아님");
+            if (fake[^1].Cell != sol[^1].Cell || fake[^1].Exit != Dir.Right) Fail("가짜 선 끝이 도착지가 아님");
+            var seen = new HashSet<Cell>();
+            for (int i = 0; i < fake.Count; i++)
+            {
+                if (!seen.Add(fake[i].Cell)) Fail("가짜 선이 같은 칸을 두 번 지남");
+                if (i > 0 && fake[i].Cell != fake[i - 1].Cell + DirUtil.Offset(fake[i - 1].Exit)) Fail("가짜 선이 끊김");
+                if (b[fake[i].Cell].Type != Tile.TypeFor(fake[i].Entry, fake[i].Exit)) Fail("가짜 선 칸 타일 종류 불일치");
+            }
+            var alongFake = s.CreateBoardAlong(fake);
+            var withCoal = PathValidator.Trace(alongFake);
+            if (withCoal.Outcome != PathOutcome.OutOfCoal) Fail($"가짜 선이 석탄 부족으로 안 끝남 ({withCoal.Outcome})");
+            var noCoal = PathValidator.Trace(new Board(TilesOf(alongFake), b.Start, b.Goal, coal: null));
+            if (noCoal.Outcome != PathOutcome.Arrived || noCoal.Steps.Count != fake.Count) Fail("석탄 무제한이면 가짜 선으로 도착해야 함");
+            for (int g = 0; g < f; g++)
+                if (s.Fakes[g].SequenceEqual(fake)) Fail("가짜 선 중복");
+        }
 
         // 섞인 상태는 미해결 + 정답 칸 절반 이상 틀린 방향
         if (PathValidator.Trace(b).Success) Fail("섞은 상태가 이미 풀려 있음");

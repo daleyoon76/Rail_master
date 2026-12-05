@@ -11,7 +11,7 @@ namespace RailMaster.Gameplay;
 /// </summary>
 public partial class BoardView : Node2D
 {
-    public enum State { Editing, Running, Arrived, Derailed }
+    public enum State { Editing, Running, Arrived, Derailed, OutOfCoal }
 
     public const float CellSize = 110f;
     private const float Half = CellSize / 2f;
@@ -28,6 +28,13 @@ public partial class BoardView : Node2D
 
     public event Action<State>? StateChanged;
     public State Current { get; private set; } = State.Editing;
+
+    /// <summary>남은 석탄이 바뀔 때 (출발 전 = 전체 양).</summary>
+    public event Action<int>? CoalChanged;
+    public int CoalLeft { get; private set; }
+
+    /// <summary>경로 좌표(_route)에서 각 타일이 시작되는 점의 인덱스. 기차가 지나가면 석탄 1 소모.</summary>
+    private readonly List<int> _tileStartIndex = new();
 
     private Board _board = null!;
     private float[,] _angle = null!;
@@ -196,17 +203,29 @@ public partial class BoardView : Node2D
             }
         }
 
+        // 지나간 타일 시작점 수 = 사용한 석탄
+        int used = 0;
+        foreach (int idx in _tileStartIndex)
+            if (idx <= _routeSeg)
+                used++;
+        SetCoal(_board.Coal is { } total ? total - used : 0);
+
         if (_routeSeg >= _route.Count - 1)
         {
             _train.Position = _route[^1];
-            if (_result!.Success)
+            switch (_result!.Outcome)
             {
-                SetState(State.Arrived);
-            }
-            else
-            {
-                _train.Derail();
-                SetState(State.Derailed);
+                case PathOutcome.Arrived:
+                    SetState(State.Arrived);
+                    break;
+                case PathOutcome.OutOfCoal:
+                    _train.Stall();
+                    SetState(State.OutOfCoal);
+                    break;
+                default:
+                    _train.Derail();
+                    SetState(State.Derailed);
+                    break;
             }
             return;
         }
@@ -224,7 +243,9 @@ public partial class BoardView : Node2D
         _train.Position = StationPos(_board.Start);
         _train.Rotation = (CellCenter(_board.Start.Cell) - StationPos(_board.Start)).Angle();
         _route.Clear();
+        _tileStartIndex.Clear();
         _result = null;
+        SetCoal(_board.Coal ?? 0);
     }
 
     private void SetState(State s)
@@ -233,11 +254,20 @@ public partial class BoardView : Node2D
         StateChanged?.Invoke(s);
     }
 
+    private void SetCoal(int left)
+    {
+        if (left == CoalLeft)
+            return;
+        CoalLeft = left;
+        CoalChanged?.Invoke(left);
+    }
+
     // ───────────────────────── 경로 → 이동 좌표 ─────────────────────────
 
     private void BuildRoute(PathResult result)
     {
         _route.Clear();
+        _tileStartIndex.Clear();
         _route.Add(StationPos(_board.Start));
 
         foreach (var step in result.Steps)
@@ -274,6 +304,7 @@ public partial class BoardView : Node2D
         var a = c + SideVec(entry);
         var b = c + SideVec(exit);
         AddPoint(a);
+        _tileStartIndex.Add(_route.Count - 1);
 
         if (entry == DirUtil.Opposite(exit))
         {
@@ -344,11 +375,18 @@ public partial class BoardView : Node2D
     }
 
     private static readonly Color SolutionLineColor = new(0.30f, 0.90f, 0.45f, 0.85f);
+    private static readonly Color FakeLineColor = new(1.00f, 0.85f, 0.20f, 0.75f);
     private static readonly Color TrapLineColor = new(1.00f, 0.30f, 0.30f, 0.85f);
 
-    /// <summary>생성기가 설계한 선들을 칸 중심을 잇는 선으로 표시.</summary>
+    /// <summary>생성기가 설계한 선들을 칸 중심을 잇는 선으로 표시. 겹치는 선이 보이게 조금씩 비켜 그린다.</summary>
     private void DrawDesignLines()
     {
+        for (int i = 0; i < _stage.Fakes.Count; i++)
+        {
+            var offset = new Vector2(1, 1) * (7f * (i + 1));
+            DrawLineThrough(_stage.Fakes[i], FakeLineColor, StationPos(_board.Start), StationPos(_board.Goal), offset);
+        }
+
         DrawLineThrough(_stage.Solution, SolutionLineColor, StationPos(_board.Start), StationPos(_board.Goal));
 
         foreach (var trap in _stage.Traps)
@@ -366,15 +404,15 @@ public partial class BoardView : Node2D
         }
     }
 
-    private void DrawLineThrough(IReadOnlyList<PathStep> steps, Color color, Vector2 from, Vector2 to)
+    private void DrawLineThrough(IReadOnlyList<PathStep> steps, Color color, Vector2 from, Vector2 to, Vector2 offset = default)
     {
-        var pts = new List<Vector2> { from };
+        var pts = new List<Vector2> { from + offset };
         foreach (var s in steps)
-            pts.Add(CellCenter(s.Cell));
-        pts.Add(to);
+            pts.Add(CellCenter(s.Cell) + offset);
+        pts.Add(to + offset);
         DrawPolyline(pts.ToArray(), color, 5, true);
         foreach (var s in steps)
-            DrawCircle(CellCenter(s.Cell), 5, color);
+            DrawCircle(CellCenter(s.Cell) + offset, 5, color);
     }
 
     /// <summary>기본 방향(위-아래) 직선 레일. 원점 = 칸 중심.</summary>

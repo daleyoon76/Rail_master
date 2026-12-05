@@ -15,6 +15,9 @@ public enum PathOutcome
 
     /// <summary>레일이 격자 바깥(도착지 아닌 곳)으로 빠짐 → 탈선.</summary>
     OffBoard,
+
+    /// <summary>석탄이 떨어져서 다음 칸에 못 들어감 → 그 자리에 정지, 실패.</summary>
+    OutOfCoal,
 }
 
 public sealed class PathResult
@@ -50,6 +53,10 @@ public static class PathValidator
         int maxSteps = board.Width * board.Height;
         for (int i = 0; i < maxSteps; i++)
         {
+            // 칸에 들어가려면 석탄 1 필요
+            if (board.Coal is { } coal && steps.Count >= coal)
+                return new PathResult(PathOutcome.OutOfCoal, steps);
+
             var exit = board[cell].ExitFor(entry);
             if (exit is null)
                 return new PathResult(PathOutcome.Broken, steps, new Port(cell, entry));

@@ -13,6 +13,12 @@ public partial class TrainView : Node2D
         Modulate = Colors.White;
     }
 
+    /// <summary>석탄 부족으로 멈춤 (회색).</summary>
+    public void Stall()
+    {
+        Modulate = new Color(0.55f, 0.55f, 0.55f);
+    }
+
     public void Derail()
     {
         Rotation += 0.6f;

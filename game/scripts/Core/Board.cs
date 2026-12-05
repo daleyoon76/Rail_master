@@ -12,13 +12,17 @@ public sealed class Board
     public Port Start { get; }
     public Port Goal { get; }
 
-    public Board(Tile[,] tiles, Port start, Port goal)
+    /// <summary>석탄 양. 타일 1칸에 들어갈 때마다 1 소모. null = 무제한.</summary>
+    public int? Coal { get; }
+
+    public Board(Tile[,] tiles, Port start, Port goal, int? coal = null)
     {
         _tiles = tiles;
         Width = tiles.GetLength(0);
         Height = tiles.GetLength(1);
         Start = start;
         Goal = goal;
+        Coal = coal;
 
         if (!InBounds(start.Cell) || !InBounds(goal.Cell))
             throw new ArgumentException("출발지/도착지 칸이 격자 밖에 있음");
@@ -39,9 +43,12 @@ public sealed class Board
     }
 
     /// <summary>표준 배치: 출발지 = (0,0) 왼쪽, 도착지 = (W-1,H-1) 오른쪽.</summary>
-    public static Board WithStandardPorts(Tile[,] tiles)
+    public static Board WithStandardPorts(Tile[,] tiles, int? coal = null)
     {
         int w = tiles.GetLength(0), h = tiles.GetLength(1);
-        return new Board(tiles, new Port(new Cell(0, 0), Dir.Left), new Port(new Cell(w - 1, h - 1), Dir.Right));
+        return new Board(tiles, new Port(new Cell(0, 0), Dir.Left), new Port(new Cell(w - 1, h - 1), Dir.Right), coal);
     }
+
+    /// <summary>타일·포트·석탄을 그대로 둔 채 타일 배열만 바꾼 새 보드.</summary>
+    public Board WithTiles(Tile[,] tiles) => new(tiles, Start, Goal, Coal);
 }
