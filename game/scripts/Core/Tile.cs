@@ -34,6 +34,19 @@ public sealed class Tile
         _ => Dir.None,
     };
 
+    /// <summary>들어오는 변과 나가는 변으로 타일 종류를 결정.</summary>
+    public static TileType TypeFor(Dir entry, Dir exit) =>
+        entry == DirUtil.Opposite(exit) ? TileType.Straight : TileType.Curve;
+
+    /// <summary>해당 종류의 타일이 주어진 두 변을 연결하려면 몇 번 시계 방향으로 돌려야 하는지.</summary>
+    public static int RotationFor(TileType type, Dir connections)
+    {
+        for (int r = 0; r < 4; r++)
+            if (DirUtil.RotateCW(BaseConnections(type), r) == connections)
+                return r;
+        throw new System.ArgumentException($"{type} 타일로는 {connections} 연결 불가");
+    }
+
     /// <summary>현재 회전 상태에서 연결된 두 변.</summary>
     public Dir Connections => DirUtil.RotateCW(BaseConnections(Type), Rotation);
 

@@ -42,15 +42,33 @@ public partial class BoardView : Node2D
 
     public Vector2 BoardPixelSize => new(_board.Width * CellSize, _board.Height * CellSize);
 
+    private GeneratedStage _stage = null!;
+
+    /// <summary>디버그: 설계된 정답 선(초록)·함정 선(빨강) 표시.</summary>
+    public bool ShowLines
+    {
+        get => _showLines;
+        set
+        {
+            _showLines = value;
+            QueueRedraw();
+        }
+    }
+    private bool _showLines;
+
+    public GeneratedStage Stage => _stage;
+
     public override void _Ready()
     {
         _train = new TrainView();
         AddChild(_train);
-        LoadBoard(PrototypeStage.Create());
+        LoadStage(StageGenerator.Generate());
     }
 
-    public void LoadBoard(Board board)
+    public void LoadStage(GeneratedStage stage)
     {
+        _stage = stage;
+        var board = stage.Board;
         _board = board;
         _angle = new float[board.Width, board.Height];
         _targetAngle = new float[board.Width, board.Height];
@@ -320,6 +338,43 @@ public partial class BoardView : Node2D
 
         DrawStation(_board.Start, StartColor, "출발");
         DrawStation(_board.Goal, GoalColor, "도착");
+
+        if (_showLines)
+            DrawDesignLines();
+    }
+
+    private static readonly Color SolutionLineColor = new(0.30f, 0.90f, 0.45f, 0.85f);
+    private static readonly Color TrapLineColor = new(1.00f, 0.30f, 0.30f, 0.85f);
+
+    /// <summary>생성기가 설계한 선들을 칸 중심을 잇는 선으로 표시.</summary>
+    private void DrawDesignLines()
+    {
+        DrawLineThrough(_stage.Solution, SolutionLineColor, StationPos(_board.Start), StationPos(_board.Goal));
+
+        foreach (var trap in _stage.Traps)
+        {
+            var first = trap.Steps[0];
+            var last = trap.Steps[^1];
+            var from = CellCenter(first.Cell) + SideVec(first.Entry);
+            var end = CellCenter(last.Cell) + SideVec(last.Exit) * (trap.End == TrapEnd.OffBoard ? 1.5f : 1.0f);
+            DrawLineThrough(trap.Steps, TrapLineColor, from, end);
+
+            // 끝에 X 표시
+            const float k = 9f;
+            DrawLine(end + new Vector2(-k, -k), end + new Vector2(k, k), TrapLineColor, 4);
+            DrawLine(end + new Vector2(-k, k), end + new Vector2(k, -k), TrapLineColor, 4);
+        }
+    }
+
+    private void DrawLineThrough(IReadOnlyList<PathStep> steps, Color color, Vector2 from, Vector2 to)
+    {
+        var pts = new List<Vector2> { from };
+        foreach (var s in steps)
+            pts.Add(CellCenter(s.Cell));
+        pts.Add(to);
+        DrawPolyline(pts.ToArray(), color, 5, true);
+        foreach (var s in steps)
+            DrawCircle(CellCenter(s.Cell), 5, color);
     }
 
     /// <summary>기본 방향(위-아래) 직선 레일. 원점 = 칸 중심.</summary>

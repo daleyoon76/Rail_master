@@ -32,8 +32,16 @@ public partial class Main : Node2D
         bar.AddChild(_depart);
 
         var shuffle = new Button { Text = "새 배치", CustomMinimumSize = new Vector2(110, 44) };
-        shuffle.Pressed += () => _board.LoadBoard(PrototypeStage.Create());
+        shuffle.Pressed += () =>
+        {
+            _board.LoadStage(StageGenerator.Generate());
+            UpdateStageInfo();
+        };
         bar.AddChild(shuffle);
+
+        var lines = new CheckButton { Text = "선 보기", CustomMinimumSize = new Vector2(0, 44) };
+        lines.Toggled += on => _board.ShowLines = on;
+        bar.AddChild(lines);
 
         _status = new Label { VerticalAlignment = VerticalAlignment.Center, CustomMinimumSize = new Vector2(0, 44) };
         _status.AddThemeFontSizeOverride("font_size", 22);
@@ -47,13 +55,40 @@ public partial class Main : Node2D
         help.AddThemeColorOverride("font_color", new Color(0.7f, 0.72f, 0.76f));
         ui.AddChild(help);
 
+        _stageInfo = new Label { Position = new Vector2(24, 650) };
+        _stageInfo.AddThemeColorOverride("font_color", new Color(0.55f, 0.58f, 0.62f));
+        ui.AddChild(_stageInfo);
+
         _board.StateChanged += OnStateChanged;
         OnStateChanged(_board.Current);
+        UpdateStageInfo();
         CenterBoard();
 
-        // 개발용: `-- --autodepart` 로 실행하면 0.3초 뒤 자동 출발 (화면 녹화 확인용)
-        if (System.Array.IndexOf(OS.GetCmdlineUserArgs(), "--autodepart") >= 0)
+        // 개발용 실행 인자 (화면 녹화 확인용)
+        //   -- --autodepart : 0.3초 뒤 자동 출발
+        //   -- --lines      : 선 보기 켜고 시작
+        //   -- --seed=N     : 해당 시드로 생성
+        var args = OS.GetCmdlineUserArgs();
+        foreach (var a in args)
+        {
+            if (a.StartsWith("--seed=") && int.TryParse(a["--seed=".Length..], out int seed))
+            {
+                _board.LoadStage(StageGenerator.Generate(seed: seed));
+                UpdateStageInfo();
+            }
+        }
+        if (System.Array.IndexOf(args, "--lines") >= 0)
+            lines.ButtonPressed = true;
+        if (System.Array.IndexOf(args, "--autodepart") >= 0)
             GetTree().CreateTimer(0.3).Timeout += _board.Depart;
+    }
+
+    private Label _stageInfo = null!;
+
+    private void UpdateStageInfo()
+    {
+        var s = _board.Stage;
+        _stageInfo.Text = $"시드 {s.Seed}  |  정답 {s.Solution.Count}칸  |  함정 {s.Traps.Count}개";
     }
 
     private void CenterBoard()

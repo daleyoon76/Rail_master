@@ -90,17 +90,45 @@ var tests = new List<(string Name, Action Body)>
         Check.Equal(false, b.SwapAdjacent(new Cell(0, 0), new Cell(2, 0)));
     }),
 
-    ("프로토타입 스테이지: 시작 시 미해결 + 정답 존재", () =>
+    ("생성기: 같은 시드면 같은 스테이지", () =>
     {
-        for (int seed = 0; seed < 50; seed++)
+        var a = StageGenerator.Generate(seed: 42);
+        var b = StageGenerator.Generate(seed: 42);
+        Check.Equal(a.Solution.Count, b.Solution.Count);
+        for (int x = 0; x < 4; x++)
+        for (int y = 0; y < 4; y++)
         {
-            var b = PrototypeStage.Create(seed);
-            Check.Equal(false, PathValidator.Trace(b).Success);
-            Check.Equal(4, b.Width);
-            Check.Equal(4, b.Height);
+            Check.Equal(a.Board[x, y].Type, b.Board[x, y].Type);
+            Check.Equal(a.Board[x, y].Rotation, b.Board[x, y].Rotation);
         }
     }),
+
+    ("생성기: 여러 크기 × 시드 500개 규칙 검사", () =>
+    {
+        var sizes = new[] { (4, 4), (5, 5), (6, 6), (8, 5), (3, 7), (10, 10) };
+        foreach (var (w, h) in sizes)
+        for (int seed = 0; seed < 500; seed++)
+            StageChecks.Verify(StageGenerator.Generate(new StageGenOptions { Width = w, Height = h }, seed), $"{w}x{h} seed {seed}");
+    }),
 };
+
+// 생성 통계 (참고용 출력)
+{
+    int n = 2000, trapTotal = 0, offBoard = 0, minLen = int.MaxValue, maxLen = 0, lenTotal = 0;
+    var trapCountHist = new int[4];
+    for (int seed = 0; seed < n; seed++)
+    {
+        var s = StageGenerator.Generate(seed: seed);
+        trapTotal += s.Traps.Count;
+        trapCountHist[s.Traps.Count]++;
+        offBoard += s.Traps.Count(t => t.End == TrapEnd.OffBoard);
+        minLen = Math.Min(minLen, s.Solution.Count);
+        maxLen = Math.Max(maxLen, s.Solution.Count);
+        lenTotal += s.Solution.Count;
+    }
+    Console.WriteLine($"[4x4 통계, {n}개] 정답 길이 {minLen}~{maxLen} (평균 {lenTotal / (double)n:F1}) | " +
+                      $"함정 0/1/2/3개: {string.Join("/", trapCountHist)} | 함정 끝 OffBoard {offBoard} / Broken {trapTotal - offBoard}");
+}
 
 int failed = 0;
 foreach (var (name, body) in tests)
@@ -135,6 +163,69 @@ static Board Solved()
     for (int y = 0; y < 4; y++)
         t[x, y] ??= new Tile(TileType.Straight);
     return Board.WithStandardPorts(t);
+}
+
+static class StageChecks
+{
+    /// <summary>생성된 스테이지가 알고리즘 규칙을 지키는지 검사.</summary>
+    public static void Verify(GeneratedStage s, string label)
+    {
+        var b = s.Board;
+        void Fail(string why) => throw new Exception($"[{label}] {why}");
+
+        // 정답 선: 출발 칸 왼쪽 진입 → 도착 칸 오른쪽 탈출, 연속, 중복 없음
+        var sol = s.Solution;
+        if (sol[0].Cell != new Cell(0, 0) || sol[0].Entry != Dir.Left) Fail("정답 선 시작이 출발지가 아님");
+        if (sol[^1].Cell != new Cell(b.Width - 1, b.Height - 1) || sol[^1].Exit != Dir.Right) Fail("정답 선 끝이 도착지가 아님");
+        var solCells = new HashSet<Cell>();
+        for (int i = 0; i < sol.Count; i++)
+        {
+            if (!solCells.Add(sol[i].Cell)) Fail("정답 선이 같은 칸을 두 번 지남");
+            if (i > 0 && sol[i].Cell != sol[i - 1].Cell + DirUtil.Offset(sol[i - 1].Exit)) Fail("정답 선이 끊김");
+            if (b[sol[i].Cell].Type != Tile.TypeFor(sol[i].Entry, sol[i].Exit)) Fail("정답 칸 타일 종류 불일치");
+        }
+
+        // 정답 방향으로 맞추면 도착해야 함
+        var solved = PathValidator.Trace(s.CreateSolvedBoard());
+        if (!solved.Success) Fail("정답 배치로 도착 못함");
+
+        // 섞인 상태는 미해결 + 정답 칸 절반 이상 틀린 방향
+        if (PathValidator.Trace(b).Success) Fail("섞은 상태가 이미 풀려 있음");
+        int wrong = sol.Count(st => b[st.Cell].Connections != (st.Entry | st.Exit));
+        if (wrong < Math.Ceiling(sol.Count * 0.5)) Fail($"틀린 방향 칸 부족 ({wrong}/{sol.Count})");
+
+        // 함정 선
+        if (s.Traps.Count > 3) Fail("함정이 3개 초과");
+        var used = new HashSet<Cell>(solCells);
+        foreach (var t in s.Traps)
+        {
+            if (t.Steps.Count is < 2 or > 4) Fail($"함정 길이 {t.Steps.Count}");
+            var first = t.Steps[0];
+            var feeder = first.Cell + DirUtil.Offset(first.Entry);
+            if (!solCells.Contains(feeder)) Fail("함정 시작이 정답 선 옆이 아님");
+
+            for (int i = 0; i < t.Steps.Count; i++)
+            {
+                var st = t.Steps[i];
+                if (!used.Add(st.Cell)) Fail("함정이 다른 선을 침범");
+                if (i > 0 && st.Cell != t.Steps[i - 1].Cell + DirUtil.Offset(t.Steps[i - 1].Exit)) Fail("함정 선이 끊김");
+                if (b[st.Cell].Type != Tile.TypeFor(st.Entry, st.Exit)) Fail("함정 칸 타일 종류 불일치");
+            }
+
+            var last = t.Steps[^1];
+            var next = last.Cell + DirUtil.Offset(last.Exit);
+            if (t.End == TrapEnd.OffBoard)
+            {
+                if (b.InBounds(next)) Fail("OffBoard 함정이 격자 안으로 끝남");
+                var port = new Port(last.Cell, last.Exit);
+                if (port == b.Start || port == b.Goal) Fail("함정이 역으로 빠짐");
+            }
+            else if (!b.InBounds(next))
+            {
+                Fail("Broken 함정이 격자 밖으로 끝남");
+            }
+        }
+    }
 }
 
 static class Check
